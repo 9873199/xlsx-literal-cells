@@ -16,6 +16,18 @@ class XlsxInputError(XlsxWriterException):
     """Base exception for all input data related errors."""
 
 
+class UntrustedCellError(XlsxInputError):
+    """Base exception for rejected untrusted cell data."""
+
+
+class UntrustedCellTypeError(TypeError, UntrustedCellError):
+    """An untrusted cell value has an unsupported type."""
+
+
+class UntrustedCellValueError(ValueError, UntrustedCellError):
+    """An untrusted cell value cannot be represented safely."""
+
+
 class XlsxFileError(XlsxWriterException):
     """Base exception for all file related errors."""
 

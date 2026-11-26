@@ -46,12 +46,20 @@ from xlsxwriter.exceptions import (
     DuplicateTableName,
     OverlappingRange,
     PivotTableError,
+    UntrustedCellError,
+    UntrustedCellTypeError,
 )
 from xlsxwriter.format import Format
 from xlsxwriter.image import Image
 from xlsxwriter.pivot_table import PivotTable, PivotTableSource
 from xlsxwriter.shape import Shape
 from xlsxwriter.url import Url, UrlTypes
+from xlsxwriter.untrusted import (
+    Formula,
+    Untrusted,
+    UntrustedChannel,
+    validate_literal_text,
+)
 from xlsxwriter.utility import (
     _datetime_to_excel_datetime,
     _get_sparkline_style,
@@ -720,7 +728,14 @@ class Worksheet(xmlwriter.XMLwriter):
         return self._write_string(row, col, *args)
 
     @convert_cell_args
-    def write(self, row: int, col: int, *args) -> Union[Literal[0, -1], Any]:
+    def write(
+        self,
+        row: int,
+        col: int,
+        *args: Any,
+        source: Any = None,
+        untrusted: bool = False,
+    ) -> Union[Literal[0, -1], Any]:
         """
         Write data to a worksheet cell by calling the appropriate write_*()
         method based on the type of data being passed.
@@ -736,6 +751,11 @@ class Worksheet(xmlwriter.XMLwriter):
             other: Return value of called method.
 
         """
+        if (untrusted or source is not None) and args:
+            token = args[0]
+            if not isinstance(token, Untrusted):
+                args = (Untrusted(token, source), *args[1:])
+
         return self._write(row, col, *args)
 
     # Undecorated version of write().
@@ -747,6 +767,20 @@ class Worksheet(xmlwriter.XMLwriter):
 
         # The first arg should be the token for all write calls.
         token = args[0]
+        cell_format = args[1] if len(args) > 1 else None
+
+        # Source-marked data always uses the closed literal channel. Handle
+        # it before user handlers and normal str/int/datetime dispatch so the
+        # marker cannot be lost or auto-converted.
+        if isinstance(token, Untrusted):
+            return self._write_untrusted_value(row, col, token, cell_format)
+
+        # Explicit trusted formula markers are dispatched before str handling.
+        if isinstance(token, Formula):
+            formula_value = token.value if len(args) < 3 else args[2]
+            return self._write_formula(
+                row, col, token.formula, cell_format, formula_value
+            )
 
         # Avoid isinstance() for better performance.
         token_type = token.__class__
@@ -823,6 +857,174 @@ class Worksheet(xmlwriter.XMLwriter):
             return self._write_string(row, col, *args)
         except ValueError:
             raise TypeError(f"Unsupported type {type(token)} in write()")
+
+    @convert_cell_args
+    def write_untrusted(
+        self,
+        row: int,
+        col: int,
+        value: Any = None,
+        *args: Any,
+        source: Any = None,
+        cell_format: Optional[Format] = None,
+        **kwargs: Any,
+    ) -> Union[Literal[0, -1, -2], Any]:
+        """
+        Write a source-marked value through the non-executing channel.
+
+        Text is always written with :meth:`write_string`; formula-like,
+        URL-like and number-like strings are never auto-converted.
+        """
+        if cell_format is None:
+            cell_format = kwargs.pop("cell_format", None)
+        if "format" in kwargs and cell_format is None:
+            cell_format = kwargs.pop("format")
+        kwargs.pop("untrusted", None)
+        if kwargs:
+            raise TypeError(f"Unsupported keyword arguments: {sorted(kwargs)}")
+
+        extra = list(args)
+
+        # Support write_untrusted(row, col, value, cell_format) and
+        # write_untrusted(row, col, value, source, cell_format).
+        if extra and isinstance(extra[0], Format) and cell_format is None:
+            cell_format = extra.pop(0)
+        if extra and source is None:
+            source = extra.pop(0)
+        if extra and cell_format is None:
+            cell_format = extra.pop(0)
+        if extra:
+            raise TypeError("write_untrusted() takes at most two optional arguments")
+
+        marker = self._coerce_untrusted(value, source)
+        return self._write_untrusted_value(row, col, marker, cell_format)
+
+    # Descriptive aliases for the closed literal/safe write channel.
+    write_untrusted_cell = write_untrusted
+    write_literal = write_untrusted
+    write_safe = write_untrusted
+    write_untrusted_string = write_untrusted
+    write_literal_string = write_untrusted
+    write_literal_text = write_untrusted
+    write_safe_string = write_untrusted
+    write_verbatim = write_untrusted
+
+    @property
+    def untrusted(self) -> UntrustedChannel:
+        """Facade for source-bound safe writes: ``ws.untrusted('src')``."""
+        return UntrustedChannel(self)
+
+    @property
+    def literal(self) -> UntrustedChannel:
+        """Alias for :attr:`untrusted`."""
+        return UntrustedChannel(self)
+
+    def untrusted_channel(self, source: Any = None) -> UntrustedChannel:
+        """Return an :class:`UntrustedChannel` bound to ``source``."""
+        return UntrustedChannel(self, source)
+
+    def literal_channel(self, source: Any = None) -> UntrustedChannel:
+        """Alias for :meth:`untrusted_channel`."""
+        return UntrustedChannel(self, source)
+
+    @staticmethod
+    def _coerce_untrusted(value: Any, source: Any = None) -> Untrusted:
+        if isinstance(value, Untrusted):
+            return value
+        return Untrusted(value, source)
+
+    def _write_untrusted_value(
+        self,
+        row: int,
+        col: int,
+        marker: Untrusted,
+        cell_format: Optional[Format] = None,
+    ) -> Any:
+        kind = self._preflight_untrusted_value(row, col, marker, cell_format)
+        value = marker.value
+
+        if kind == "text":
+            # Deliberately bypass _write_token_as_string(): no formula, URL or
+            # number sniffing is allowed on this path.
+            return self._write_string(row, col, value, cell_format)
+
+        if kind == "number":
+            return self._write_number(row, col, value, cell_format)
+
+        if kind == "datetime":
+            return self._write_datetime(row, col, value, cell_format)
+
+        if kind == "boolean":
+            return self._write_boolean(row, col, value, cell_format)
+
+        return self._write_blank(row, col, None, cell_format)
+
+    def _preflight_untrusted_value(
+        self,
+        row: int,
+        col: int,
+        marker: Untrusted,
+        cell_format: Optional[Format] = None,
+    ) -> str:
+        if cell_format is not None and not isinstance(cell_format, Format):
+            raise UntrustedCellTypeError(
+                "cell_format must be a Format object or None, got "
+                f"{type(cell_format).__name__!r}"
+            )
+
+        kind = marker.validate(self.xls_strmax)
+        value = marker.value
+
+        if kind == "number":
+            if isnan(value) or isinf(value):
+                if not self.nan_inf_to_errors:
+                    raise UntrustedCellTypeError(
+                        "NAN/INF not supported in write_untrusted() "
+                        "without 'nan_inf_to_errors' Workbook() option"
+                    )
+
+        elif kind == "datetime":
+            # Perform timezone validation and serial conversion before a
+            # batch starts mutating the worksheet row.
+            self._convert_date_time(value)
+
+        return kind
+
+    def _literal_text_from_marker(self, marker: Untrusted) -> str:
+        kind = marker.validate(self.xls_strmax)
+        if kind != "text":
+            raise UntrustedCellTypeError(
+                "This argument requires marked text, got " f"{kind!r}"
+            )
+        return marker.value
+
+    def _snapshot_row_for_atomic_write(self, row: int):
+        row_existed = row in self.table
+        row_snapshot = dict(self.table[row]) if row_existed else {}
+
+        shared_snapshot = None
+        if not self.constant_memory:
+            shared_snapshot = (
+                dict(self.str_table.string_table),
+                self.str_table.count,
+                self.str_table.unique_count,
+            )
+
+        return row_existed, row_snapshot, shared_snapshot
+
+    def _restore_row_after_failed_write(
+        self, row: int, row_existed: bool, row_snapshot: dict, shared_snapshot
+    ) -> None:
+        if row_existed:
+            self.table[row] = row_snapshot
+        else:
+            self.table.pop(row, None)
+
+        if shared_snapshot is not None:
+            string_table, count, unique_count = shared_snapshot
+            self.str_table.string_table = string_table
+            self.str_table.count = count
+            self.str_table.unique_count = unique_count
 
     @convert_cell_args
     def write_string(
@@ -1019,6 +1221,12 @@ class Worksheet(xmlwriter.XMLwriter):
         cell_format: Optional[Format] = None,
         value=0,
     ) -> Literal[0, -1, -2]:
+        # Allow the explicit trusted marker through the original formula API.
+        if isinstance(formula, Formula):
+            if value == 0:
+                value = formula.value
+            formula = formula.formula
+
         if self._check_dimensions(row, col):
             return -1
 
@@ -1385,6 +1593,11 @@ class Worksheet(xmlwriter.XMLwriter):
     def _write_url(
         self, row: int, col: int, url, cell_format=None, string=None, tip=None
     ) -> int:
+        # Allow a source-marked hyperlink description. The URL itself remains
+        # an explicitly trusted argument and is never accepted as a marker.
+        if isinstance(string, Untrusted):
+            string = self._literal_text_from_marker(string)
+
         # Check that row and col are valid and store max and min values
         if self._check_dimensions(row, col):
             return -1
@@ -1416,6 +1629,11 @@ class Worksheet(xmlwriter.XMLwriter):
             if tip is not None:
                 url.tip = tip
 
+            if isinstance(url.text, Untrusted):
+                url.text = self._literal_text_from_marker(url.text)
+        elif isinstance(url.text, Untrusted):
+            url.text = self._literal_text_from_marker(url.text)
+
         # Check the limit of URLs per worksheet.
         self.hlink_count += 1
 
@@ -1445,7 +1663,12 @@ class Worksheet(xmlwriter.XMLwriter):
 
     @convert_cell_args
     def write_rich_string(
-        self, row: int, col: int, *args: Union[str, Format]
+        self,
+        row: int,
+        col: int,
+        *args: Any,
+        source: Any = None,
+        untrusted: bool = False,
     ) -> Literal[0, -1, -2, -3, -4, -5]:
         """
         Write a "rich" string with multiple formats to a worksheet cell.
@@ -1466,11 +1689,88 @@ class Worksheet(xmlwriter.XMLwriter):
 
         """
 
+        if untrusted or source is not None:
+            return self.write_untrusted_rich_string(
+                row, col, *args, source=source
+            )
+
         return self._write_rich_string(row, col, *args)
+
+    @convert_cell_args
+    def write_untrusted_rich_string(
+        self, row: int, col: int, *args: Any, source: Any = None, **kwargs: Any
+    ) -> Literal[0, -1, -2, -3, -4, -5]:
+        """
+        Write a rich string while treating every text fragment as untrusted.
+
+        Format objects remain trusted styling instructions. Text fragments are
+        validated before the cell is written and are never URL/formula parsed
+        (rich strings are always inline/shared text anyway).
+        """
+        cell_format = kwargs.pop("cell_format", None)
+        if "format" in kwargs and cell_format is None:
+            cell_format = kwargs.pop("format")
+        kwargs.pop("untrusted", None)
+        if kwargs:
+            raise TypeError(f"Unsupported keyword arguments: {sorted(kwargs)}")
+
+        fragments = self._normalize_rich_tokens(
+            args, source=source, strict_all=True
+        )
+        if cell_format is not None:
+            fragments.append(cell_format)
+
+        return self._write_rich_string(row, col, *fragments)
+
+    write_literal_rich_string = write_untrusted_rich_string
+    write_safe_rich_string = write_untrusted_rich_string
+    write_rich_string_untrusted = write_untrusted_rich_string
+
+    def _normalize_rich_tokens(
+        self, args: tuple, source: Any = None, strict_all: bool = False
+    ) -> list:
+        normalized = []
+        text_length = 0
+        has_marker = False
+
+        for token in args:
+            if isinstance(token, Format):
+                normalized.append(token)
+                continue
+
+            if isinstance(token, Untrusted):
+                has_marker = True
+                kind = token.validate(self.xls_strmax)
+                if kind != "text":
+                    raise UntrustedCellTypeError(
+                        "Rich-string fragments must be marked text, got "
+                        f"{kind!r}"
+                    )
+                text = validate_literal_text(token.value, self.xls_strmax)
+
+            elif strict_all:
+                text = validate_literal_text(token, self.xls_strmax)
+
+            else:
+                normalized.append(token)
+                if isinstance(token, str):
+                    text_length += _utf16_len(token)
+                continue
+
+            text_length += _utf16_len(text)
+            normalized.append(text)
+
+        if (strict_all or has_marker) and text_length > self.xls_strmax:
+            raise UntrustedCellError(
+                "Untrusted rich text exceeds the Excel UTF-16 length limit: "
+                f"length={text_length}, limit={self.xls_strmax}"
+            )
+
+        return normalized
 
     # Undecorated version of write_rich_string().
     def _write_rich_string(self, row: int, col: int, *args) -> int:
-        tokens = list(args)
+        tokens = self._normalize_rich_tokens(args)
         cell_format = None
         string_index = 0
         raw_string = ""
@@ -1603,7 +1903,14 @@ class Worksheet(xmlwriter.XMLwriter):
 
     @convert_cell_args
     def write_row(
-        self, row: int, col: int, data, cell_format: Optional[Format] = None
+        self,
+        row: int,
+        col: int,
+        data,
+        cell_format: Optional[Format] = None,
+        *,
+        source: Any = None,
+        untrusted: bool = False,
     ) -> Union[Literal[0], Any]:
         """
         Write a row of data starting from (row, col).
@@ -1618,7 +1925,17 @@ class Worksheet(xmlwriter.XMLwriter):
             other: Return value of write() method.
 
         """
-        for token in data:
+        tokens = list(data)
+
+        if untrusted or source is not None:
+            return self._write_untrusted_row(
+                row, col, tokens, cell_format, source=source
+            )
+
+        if any(isinstance(token, Untrusted) for token in tokens):
+            return self._write_marked_row(row, col, tokens, cell_format)
+
+        for token in tokens:
             error = self._write(row, col, token, cell_format)
             if error:
                 return error
@@ -1627,8 +1944,117 @@ class Worksheet(xmlwriter.XMLwriter):
         return 0
 
     @convert_cell_args
+    def write_untrusted_row(
+        self,
+        row: int,
+        col: int,
+        data,
+        cell_format: Any = None,
+        *,
+        source: Any = None,
+        **kwargs: Any,
+    ) -> Union[Literal[0], Any]:
+        """
+        Write a row as a validated all-or-nothing batch.
+
+        Input/validation errors are found before any cell in the row is
+        mutated. In constant_memory mode, completing a later row can flush the
+        previous complete row; already flushed rows cannot be rolled back.
+        """
+        if "format" in kwargs and cell_format is None:
+            cell_format = kwargs.pop("format")
+        kwargs.pop("untrusted", None)
+        if kwargs:
+            raise TypeError(f"Unsupported keyword arguments: {sorted(kwargs)}")
+
+        # Accept both write_row(..., cell_format) and a positional source.
+        if cell_format is not None and not isinstance(cell_format, Format):
+            if source is None:
+                source = cell_format
+            cell_format = None
+
+        return self._write_untrusted_row(row, col, list(data), cell_format, source)
+
+    write_literal_row = write_untrusted_row
+    write_safe_row = write_untrusted_row
+    write_row_untrusted = write_untrusted_row
+
+    def _write_untrusted_row(
+        self,
+        row: int,
+        col: int,
+        tokens: list,
+        cell_format: Optional[Format],
+        source: Any = None,
+    ) -> Union[Literal[0], Any]:
+        markers = [self._coerce_untrusted(token, source) for token in tokens]
+        return self._write_marked_row(row, col, tokens, cell_format, markers=markers)
+
+    def _write_marked_row(
+        self,
+        row: int,
+        col: int,
+        tokens: list,
+        cell_format: Optional[Format],
+        markers: Optional[List[Untrusted]] = None,
+    ) -> Union[Literal[0], Any]:
+        if markers is None:
+            markers = [
+                token if isinstance(token, Untrusted) else None for token in tokens
+            ]
+
+        if tokens:
+            dimension_error = self._check_dimensions(row, col)
+            if dimension_error:
+                return dimension_error
+
+            end_col = col + len(tokens) - 1
+            dimension_error = self._check_dimensions(row, end_col)
+            if dimension_error:
+                return dimension_error
+
+        for offset, marker in enumerate(markers):
+            if marker is None:
+                continue
+            try:
+                self._preflight_untrusted_value(
+                    row, col + offset, marker, cell_format
+                )
+            except UntrustedCellError as exc:
+                raise type(exc)(f"{exc} [row={row}, col={col + offset}]") from None
+
+        row_existed, row_snapshot, shared_snapshot = (
+            self._snapshot_row_for_atomic_write(row)
+        )
+
+        try:
+            for offset, token in enumerate(tokens):
+                marker = markers[offset]
+                value = marker if marker is not None else token
+                error = self._write(row, col + offset, value, cell_format)
+                if error:
+                    self._restore_row_after_failed_write(
+                        row, row_existed, row_snapshot, shared_snapshot
+                    )
+                    return error
+        except Exception:
+            self._restore_row_after_failed_write(
+                row, row_existed, row_snapshot, shared_snapshot
+            )
+            raise
+
+        return 0
+
+    @convert_cell_args
     def write_column(
-        self, row: int, col: int, data, cell_format: Optional[Format] = None
+        self,
+        row: int,
+        col: int,
+        data,
+        cell_format: Optional[Format] = None,
+        *,
+        source: Any = None,
+        untrusted: bool = False,
     ) -> Union[Literal[0], Any]:
         """
         Write a column of data starting from (row, col).
@@ -1643,11 +2069,113 @@ class Worksheet(xmlwriter.XMLwriter):
             other: Return value of write() method.
 
         """
-        for token in data:
+        tokens = list(data)
+
+        if untrusted or source is not None:
+            return self._write_untrusted_column(
+                row, col, tokens, cell_format, source=source
+            )
+
+        if any(isinstance(token, Untrusted) for token in tokens):
+            return self._write_marked_column(row, col, tokens, cell_format)
+
+        for token in tokens:
             error = self._write(row, col, token, cell_format)
             if error:
                 return error
             row += 1
+
+        return 0
+
+    @convert_cell_args
+    def write_untrusted_column(
+        self,
+        row: int,
+        col: int,
+        data,
+        cell_format: Any = None,
+        *,
+        source: Any = None,
+        **kwargs: Any,
+    ) -> Union[Literal[0], Any]:
+        """
+        Write a column after validating every source-marked value.
+
+        Each item is its own row and therefore its own row commit boundary.
+        Preflight catches invalid input before the first write; constant-memory
+        rows flushed by later streaming writes cannot be rolled back.
+        """
+        if "format" in kwargs and cell_format is None:
+            cell_format = kwargs.pop("format")
+        kwargs.pop("untrusted", None)
+        if kwargs:
+            raise TypeError(f"Unsupported keyword arguments: {sorted(kwargs)}")
+
+        if cell_format is not None and not isinstance(cell_format, Format):
+            if source is None:
+                source = cell_format
+            cell_format = None
+
+        return self._write_untrusted_column(
+            row, col, list(data), cell_format, source
+        )
+
+    write_literal_column = write_untrusted_column
+    write_safe_column = write_untrusted_column
+    write_column_untrusted = write_untrusted_column
+
+    def _write_untrusted_column(
+        self,
+        row: int,
+        col: int,
+        tokens: list,
+        cell_format: Optional[Format],
+        source: Any = None,
+    ) -> Union[Literal[0], Any]:
+        markers = [self._coerce_untrusted(token, source) for token in tokens]
+        return self._write_marked_column(
+            row, col, tokens, cell_format, markers=markers
+        )
+
+    def _write_marked_column(
+        self,
+        row: int,
+        col: int,
+        tokens: list,
+        cell_format: Optional[Format],
+        markers: Optional[List[Untrusted]] = None,
+    ) -> Union[Literal[0], Any]:
+        if markers is None:
+            markers = [
+                token if isinstance(token, Untrusted) else None for token in tokens
+            ]
+
+        if tokens:
+            dimension_error = self._check_dimensions(row, col)
+            if dimension_error:
+                return dimension_error
+
+            last_row = row + len(tokens) - 1
+            dimension_error = self._check_dimensions(last_row, col)
+            if dimension_error:
+                return dimension_error
+
+        for offset, marker in enumerate(markers):
+            if marker is None:
+                continue
+            try:
+                self._preflight_untrusted_value(
+                    row + offset, col, marker, cell_format
+                )
+            except UntrustedCellError as exc:
+                raise type(exc)(f"{exc} [row={row + offset}, col={col}]") from None
+
+        for offset, token in enumerate(tokens):
+            marker = markers[offset]
+            value = marker if marker is not None else token
+            error = self._write(row + offset, col, value, cell_format)
+            if error:
+                return error
 
         return 0
 
