@@ -1,0 +1,13 @@
+{
+  "time": "2026-11-27T07:22:08+08:00",
+  "argv": [
+    "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\runtime-tasks\\literal-workbook\\env\\Scripts\\python.exe",
+    "-B",
+    "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\evaluation\\uid12420-today-r1\\contract_checks.py"
+  ],
+  "cwd": "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\evaluation\\uid12420-today-r1",
+  "exit_code": 1,
+  "seconds": 1.7693557739257812,
+  "source_manifest_sha256": "a697e2a40b9512b466a637211c0a552a5a72ca3632790f53b50478c33c5b3c12",
+  "offline": true
+}

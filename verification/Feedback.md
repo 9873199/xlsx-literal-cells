@@ -1,0 +1,1 @@
+文本写入和整行预检都能正常工作，但打开nan_inf_to_errors后，把NaN包成UntrustedNumber写入，XML里仍会出现<f>#NUM!</f>。_preflight_untrusted_value沿用了把非有限数字转成错误公式的设置。新增test_untrusted_cells.py只检查了普通数字和公式样式文本，没有覆盖这项设置。这里应拒绝NaN，或写成不带公式的错误单元格，才能满足不可信入口没有公式节点的要求。

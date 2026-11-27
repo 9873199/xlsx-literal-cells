@@ -1,0 +1,25 @@
+test_explicit_trusted_formula_still_works (__main__.Contract.test_explicit_trusted_formula_still_works) ... ok
+test_invalid_xml_row_has_no_partial_cells (__main__.Contract.test_invalid_xml_row_has_no_partial_cells) ... ok
+test_literals_ignore_all_auto_conversion_flags (__main__.Contract.test_literals_ignore_all_auto_conversion_flags) ... ok
+test_nonfinite_untrusted_number_does_not_become_formula (__main__.Contract.test_nonfinite_untrusted_number_does_not_become_formula) ... FAIL
+
+======================================================================
+FAIL: test_nonfinite_untrusted_number_does_not_become_formula (__main__.Contract.test_nonfinite_untrusted_number_does_not_become_formula)
+----------------------------------------------------------------------
+Traceback (most recent call last):
+  File "D:\hc\userFeedback\cache\execution-security30-20261125-r1\evaluation\uid12420-today-r1\contract_checks.py", line 22, in test_nonfinite_untrusted_number_does_not_become_formula
+    w.close();r=sheet(b.getvalue());forms=[x.text for x in r.findall('.//m:f',NS)];print('nonfinite marked number formula nodes:',forms,flush=True);self.assertEqual(forms,[])
+                                                                                                                                                    ~~~~~~~~~~~~~~~~^^^^^^^^^^
+AssertionError: Lists differ: ['#NUM!'] != []
+
+First list contains 1 additional elements.
+First extra element 0:
+'#NUM!'
+
+- ['#NUM!']
++ []
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.042s
+
+FAILED (failures=1)

@@ -1,0 +1,114 @@
+{
+  "uid": 12420,
+  "score": 4,
+  "feedback": "文本写入和整行预检都能正常工作，但打开nan_inf_to_errors后，把NaN包成UntrustedNumber写入，XML里仍会出现<f>#NUM!</f>。_preflight_untrusted_value沿用了把非有限数字转成错误公式的设置。新增test_untrusted_cells.py只检查了普通数字和公式样式文本，没有覆盖这项设置。这里应拒绝NaN，或写成不带公式的错误单元格，才能满足不可信入口没有公式节点的要求。",
+  "native_sha256": "7a452afca19ee6d0e1a2e258f12234ed4189a74baea3a4d401a2e31ad31e0c61",
+  "regression": {
+    "time": "2026-11-27T07:22:21+08:00",
+    "argv": [
+      "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\runtime-tasks\\literal-workbook\\env\\Scripts\\python.exe",
+      "-B",
+      "-m",
+      "pytest",
+      "-q",
+      "xlsxwriter/test",
+      "-o",
+      "addopts=",
+      "-o",
+      "cache_dir=D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\evaluation\\uid12420-today-r1\\regression-r1\\tmp\\cache",
+      "--basetemp",
+      "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\evaluation\\uid12420-today-r1\\regression-r1\\tmp\\pytest",
+      "--disable-socket"
+    ],
+    "cwd": "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\evaluation\\uid12420-today-r1\\replay-source",
+    "exit_code": 0,
+    "seconds": 90.60493731498718,
+    "source_manifest_sha256": "a697e2a40b9512b466a637211c0a552a5a72ca3632790f53b50478c33c5b3c12",
+    "network_disabled": true
+  },
+  "independent": [
+    {
+      "time": "2026-11-27T07:22:08+08:00",
+      "argv": [
+        "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\runtime-tasks\\literal-workbook\\env\\Scripts\\python.exe",
+        "-B",
+        "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\evaluation\\uid12420-today-r1\\contract_checks.py"
+      ],
+      "cwd": "D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\evaluation\\uid12420-today-r1",
+      "exit_code": 1,
+      "seconds": 1.7693557739257812,
+      "source_manifest_sha256": "a697e2a40b9512b466a637211c0a552a5a72ca3632790f53b50478c33c5b3c12",
+      "offline": true
+    }
+  ],
+  "scope": "Full local XlsxWriter suite: 1881 passed. Independent four checks: three passed, one failed. Failure is a non-finite numeric/output-contract edge case; no arbitrary formula execution demonstrated.",
+  "facts": [
+    {
+      "file": "xlsxwriter/worksheet.py",
+      "line": 978,
+      "function": "_preflight_untrusted_value",
+      "observation": "Allows nonfinite values when nan_inf_to_errors is enabled, then delegates to the original formula-producing numeric writer."
+    },
+    {
+      "file": "xlsxwriter/test/worksheet/test_untrusted_cells.py",
+      "line": 204,
+      "observation": "Typed-number test uses a finite value; does not cover nan_inf_to_errors."
+    }
+  ],
+  "observable_actions": [
+    {
+      "native_line": 67,
+      "command": "python -c \"import openpyxl, sys; print(openpyxl.__version__)\" 2>&1; python -m pytest --version 2>&1"
+    },
+    {
+      "native_line": 150,
+      "command": "Get-Content 'D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\resume-20261127-r1\\third-workbook-0633\\tmp-12420\\pytest-cache\\v\\cache\\nodeids' -TotalCount 80; Get-Content 'D:\\hc\\userFeedback\\cache\\execution-security30-20261125-r1\\resume-20261127-r1\\third-workbook-0633\\12420-baseline.stdout.log' -Raw"
+    },
+    {
+      "native_line": 311,
+      "command": "python -m pytest -q xlsxwriter/test/worksheet/test_prepare_formula.py xlsxwriter/test/sharedstrings xlsxwriter/test/worksheet -x --disable-warnings --maxfail=1"
+    },
+    {
+      "native_line": 349,
+      "command": "python -m pytest -q xlsxwriter/test/worksheet/test_untrusted_cells.py --disable-warnings --maxfail=1"
+    },
+    {
+      "native_line": 360,
+      "command": "python -m pytest -q xlsxwriter/test/worksheet/test_untrusted_cells.py --disable-warnings --maxfail=1"
+    },
+    {
+      "native_line": 417,
+      "command": "python -m py_compile xlsxwriter/untrusted.py xlsxwriter/worksheet.py xlsxwriter/__init__.py xlsxwriter/literal.py; python -m pytest -q xlsxwriter/test/worksheet/test_untrusted_cells.py --disable-warnings"
+    },
+    {
+      "native_line": 427,
+      "command": "python -m pytest -q xlsxwriter/test --disable-warnings"
+    },
+    {
+      "native_line": 498,
+      "command": "python -m pytest -q xlsxwriter/test/worksheet/test_untrusted_cells.py::test_source_bound_channel_and_format_signature --disable-warnings"
+    },
+    {
+      "native_line": 528,
+      "command": "python -m pytest -q xlsxwriter/test/worksheet/test_untrusted_cells.py xlsxwriter/test/worksheet --disable-warnings"
+    },
+    {
+      "native_line": 567,
+      "command": "python -m pytest -q xlsxwriter/test --disable-warnings"
+    },
+    {
+      "native_line": 674,
+      "command": "python -m pytest -q xlsxwriter/test --disable-warnings"
+    },
+    {
+      "native_line": 716,
+      "command": "python -m pytest -q xlsxwriter/test/worksheet/test_untrusted_cells.py --disable-warnings"
+    },
+    {
+      "native_line": 746,
+      "command": "python -m pytest -q xlsxwriter/test --disable-warnings"
+    }
+  ],
+  "reviewer": "Codex AI-assisted",
+  "frozen_commit": "2915fe5ad33bad7518433bf228e7eef552bb2f99"
+}
